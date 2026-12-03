@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	bonya "github.com/bonyai/bonya-sdk-go"
+	bonya "github.com/bonyai/go-sdk"
 )
 
 // imageSmoke exercises public image creation and metadata through the same SDK

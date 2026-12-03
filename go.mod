@@ -1,4 +1,4 @@
-module github.com/bonyai/bonya-sdk-go
+module github.com/bonyai/go-sdk
 
 go 1.24
 
