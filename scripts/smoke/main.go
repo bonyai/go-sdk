@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	bonya "github.com/bonyai/bonya-sdk-go"
+	bonya "github.com/bonyai/go-sdk"
 )
 
 var failures int
