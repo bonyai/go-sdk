@@ -23,7 +23,7 @@ const DefaultEndpoint = "https://api.bonya.ai"
 const (
 	defaultTimeout    = 30 * time.Second
 	defaultMaxRetries = 2
-	userAgent         = "bonya-sdk-go/0.1.0"
+	userAgent         = "bonya-sdk-go/0.2.0"
 )
 
 // Client is safe for concurrent use. Create one with NewClient and reuse it.
