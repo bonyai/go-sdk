@@ -55,14 +55,17 @@ type Endpoint struct {
 	License    string `json:"license"`
 	MaxContext int    `json:"max_context"`
 	// GPUType and GPUCount are one replica's GPUs.
-	GPUType       string    `json:"gpu_type,omitempty"`
-	GPUCount      int       `json:"gpu_count"`
-	Replicas      int       `json:"replicas"`
-	ReadyReplicas int       `json:"ready_replicas"`
-	LastError     string    `json:"last_error,omitempty"`
-	HFSecretID    string    `json:"hf_secret_id,omitempty"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	GPUType       string `json:"gpu_type,omitempty"`
+	GPUCount      int    `json:"gpu_count"`
+	Replicas      int    `json:"replicas"`
+	ReadyReplicas int    `json:"ready_replicas"`
+	LastError     string `json:"last_error,omitempty"`
+	HFSecretID    string `json:"hf_secret_id,omitempty"`
+	// LicenseAcceptedAt is when the license was confirmed with
+	// CreateEndpointOptions.AcceptLicense; nil if it needed no confirmation.
+	LicenseAcceptedAt *time.Time `json:"license_accepted_at,omitempty"`
+	CreatedAt         time.Time  `json:"created_at"`
+	UpdatedAt         time.Time  `json:"updated_at"`
 }
 
 // EndpointModel is a model from the endpoint model library.
@@ -112,14 +115,18 @@ type EndpointSetup struct {
 // ModelFit is what CheckEndpointModel found about a model.
 type ModelFit struct {
 	// ModelID is set when the repository is a library model.
-	ModelID      string `json:"model_id,omitempty"`
-	Repo         string `json:"repo"`
-	Revision     string `json:"revision"`
-	Kind         string `json:"kind"`
-	License      string `json:"license"`
-	WeightsBytes int64  `json:"weights_bytes"`
-	MaxContext   int    `json:"max_context"`
-	Architecture string `json:"architecture"`
+	ModelID  string `json:"model_id,omitempty"`
+	Repo     string `json:"repo"`
+	Revision string `json:"revision"`
+	Kind     string `json:"kind"`
+	License  string `json:"license"`
+	// LicenseConfirmRequired is true when the license is not on the
+	// permissive list: creating an endpoint from this model then needs
+	// CreateEndpointOptions.AcceptLicense, confirming you may deploy it.
+	LicenseConfirmRequired bool   `json:"license_confirm_required,omitempty"`
+	WeightsBytes           int64  `json:"weights_bytes"`
+	MaxContext             int    `json:"max_context"`
+	Architecture           string `json:"architecture"`
 	// Setup is the smallest setup that holds the model; empty if none does.
 	Setup  string          `json:"setup"`
 	Setups []EndpointSetup `json:"setups"`
@@ -188,6 +195,11 @@ type CreateEndpointOptions struct {
 	Replicas int
 	// Access defaults to EndpointAccessKey, which also creates a first key.
 	Access EndpointAccess
+	// AcceptLicense confirms you have the right to deploy a model whose
+	// license is not on the permissive list. CheckEndpointModel reports
+	// those as LicenseConfirmRequired; without it, creating one fails with a
+	// validation error that names the license.
+	AcceptLicense bool
 	// IdempotencyKey makes the create safe to repeat. Empty generates one
 	// per call, which the SDK keeps across its own retries.
 	IdempotencyKey string
@@ -318,16 +330,17 @@ func (c *Client) CreateEndpoint(ctx context.Context, opts CreateEndpointOptions)
 		key = newIdempotencyKey()
 	}
 	body := struct {
-		Name       string         `json:"name"`
-		ModelID    string         `json:"model_id,omitempty"`
-		Repo       string         `json:"repo,omitempty"`
-		Revision   string         `json:"revision,omitempty"`
-		HFSecretID string         `json:"hf_secret_id,omitempty"`
-		Setup      string         `json:"setup,omitempty"`
-		MaxContext int            `json:"max_context,omitempty"`
-		Replicas   int            `json:"replicas,omitempty"`
-		Access     EndpointAccess `json:"access,omitempty"`
-	}{opts.Name, opts.ModelID, opts.Repo, opts.Revision, opts.HFSecretID, opts.Setup, opts.MaxContext, opts.Replicas, opts.Access}
+		Name          string         `json:"name"`
+		ModelID       string         `json:"model_id,omitempty"`
+		Repo          string         `json:"repo,omitempty"`
+		Revision      string         `json:"revision,omitempty"`
+		HFSecretID    string         `json:"hf_secret_id,omitempty"`
+		Setup         string         `json:"setup,omitempty"`
+		MaxContext    int            `json:"max_context,omitempty"`
+		Replicas      int            `json:"replicas,omitempty"`
+		Access        EndpointAccess `json:"access,omitempty"`
+		AcceptLicense bool           `json:"accept_license,omitempty"`
+	}{opts.Name, opts.ModelID, opts.Repo, opts.Revision, opts.HFSecretID, opts.Setup, opts.MaxContext, opts.Replicas, opts.Access, opts.AcceptLicense}
 	ctx, cancel := withCallTimeout(ctx, endpointCallTimeout)
 	defer cancel()
 	var out struct {

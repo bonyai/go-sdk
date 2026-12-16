@@ -169,10 +169,16 @@ ep, key, err := client.CreateEndpoint(ctx, bonya.CreateEndpointOptions{
 	Name:    "my-llm",
 	ModelID: models[0].ID,
 	// or: Repo: "Qwen/Qwen3-8B", then CheckEndpointModel(...) lists the GPUs it fits on
+	// AcceptLicense: true, // for a model whose license needs confirming (see below)
 })
 fmt.Println(ep.URL)
 fmt.Println(key.Secret) // the first key. It is shown once: save it
 ```
+
+A model whose license is not on the permissive list needs you to confirm you
+may deploy it. `CheckEndpointModel` reports it as `LicenseConfirmRequired`;
+set `AcceptLicense: true` to create it, otherwise `CreateEndpoint` fails with a
+validation error that names the license.
 
 Loading a model takes a few minutes. Poll until a replica is ready:
 

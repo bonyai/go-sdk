@@ -405,3 +405,36 @@ func TestCreateEndpointRepeatIssuesNewKey(t *testing.T) {
 		t.Fatalf("last request %+v", got)
 	}
 }
+
+func TestCreateEndpointSendsAcceptLicense(t *testing.T) {
+	f, c := newFake(t, map[string]fakeAnswer{"POST /v1/endpoints": {status: 201, body: endpointJSON}})
+	if _, _, err := c.CreateEndpoint(context.Background(), CreateEndpointOptions{Name: "chat", Repo: "acme/model", AcceptLicense: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.last(t).body["accept_license"]; got != true {
+		t.Fatalf("accept_license = %v, want true", got)
+	}
+}
+
+func TestCreateEndpointLeavesAcceptLicenseOutByDefault(t *testing.T) {
+	f, c := newFake(t, map[string]fakeAnswer{"POST /v1/endpoints": {status: 201, body: endpointJSON}})
+	if _, _, err := c.CreateEndpoint(context.Background(), CreateEndpointOptions{Name: "chat", Repo: "acme/model"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.last(t).body["accept_license"]; ok {
+		t.Fatal("accept_license sent when not set")
+	}
+}
+
+func TestCheckEndpointModelReportsLicenseConfirmation(t *testing.T) {
+	_, c := newFake(t, map[string]fakeAnswer{
+		"POST /v1/endpoint-models/check": {body: `{"repo":"acme/model","license":"llama3","license_confirm_required":true,"setup":"a10x1","setups":[],"notes":[]}`},
+	})
+	fit, err := c.CheckEndpointModel(context.Background(), "acme/model", "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fit.LicenseConfirmRequired || fit.License != "llama3" {
+		t.Fatalf("fit = %+v", fit)
+	}
+}
