@@ -407,7 +407,7 @@ func TestCreateEndpointRepeatIssuesNewKey(t *testing.T) {
 }
 
 func TestCreateEndpointSendsAcceptLicense(t *testing.T) {
-	f, c := newFake(t, map[string]fakeAnswer{"POST /v1/endpoints": {status: 201, body: endpointJSON}})
+	f, c := newFake(t, map[string]fakeAnswer{"POST /v1/endpoints": {status: 201, body: endpointWithKey}})
 	if _, _, err := c.CreateEndpoint(context.Background(), CreateEndpointOptions{Name: "chat", Repo: "acme/model", AcceptLicense: true}); err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +417,7 @@ func TestCreateEndpointSendsAcceptLicense(t *testing.T) {
 }
 
 func TestCreateEndpointLeavesAcceptLicenseOutByDefault(t *testing.T) {
-	f, c := newFake(t, map[string]fakeAnswer{"POST /v1/endpoints": {status: 201, body: endpointJSON}})
+	f, c := newFake(t, map[string]fakeAnswer{"POST /v1/endpoints": {status: 201, body: endpointWithKey}})
 	if _, _, err := c.CreateEndpoint(context.Background(), CreateEndpointOptions{Name: "chat", Repo: "acme/model"}); err != nil {
 		t.Fatal(err)
 	}
@@ -438,3 +438,5 @@ func TestCheckEndpointModelReportsLicenseConfirmation(t *testing.T) {
 		t.Fatalf("fit = %+v", fit)
 	}
 }
+
+var endpointWithKey = strings.TrimSuffix(endpointJSON, "}") + `,"key":{"id":"key-1","name":"default","hint":"a1b2","created_at":"2026-12-01T10:00:00Z","secret":"bep_secret"}}`
