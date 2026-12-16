@@ -52,6 +52,11 @@ type Sandbox struct {
 	PauseSource      string
 	// Network is the sandbox's egress policy.
 	Network *NetworkPolicy
+	// GPU is the sandbox's GPUs; nil for a sandbox without GPUs. A sandbox
+	// with GPUs is what the console calls a GPU pod.
+	GPU *GPURequest
+	// Provisioning: a GPU sandbox waiting for its machine to be added.
+	Provisioning bool
 
 	client *Client
 	cap    *capability
@@ -84,6 +89,8 @@ type sandboxWire struct {
 	ParentSnapshotID  string         `json:"parent_snapshot_id,omitempty"`
 	PauseSource       string         `json:"pause_source,omitempty"`
 	Network           *NetworkPolicy `json:"network,omitempty"`
+	GPU               *GPURequest    `json:"gpu,omitempty"`
+	Provisioning      bool           `json:"provisioning,omitempty"`
 	ExecCapabilityJWS string         `json:"exec_capability_jws,omitempty"`
 }
 
@@ -114,6 +121,8 @@ func (s *Sandbox) apply(w sandboxWire) {
 	s.ParentSnapshotID = w.ParentSnapshotID
 	s.PauseSource = w.PauseSource
 	s.Network = w.Network
+	s.GPU = w.GPU
+	s.Provisioning = w.Provisioning
 	if w.ExecCapabilityJWS != "" {
 		s.cap.set(w.ExecCapabilityJWS, tokenExpiry(w.ExecCapabilityJWS))
 	}

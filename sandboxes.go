@@ -154,6 +154,9 @@ type ListOptions struct {
 	// name filter, so the SDK filters each page: a page may come back short
 	// or empty while NextPageToken is set.
 	Name string
+	// GPU keeps only sandboxes with GPUs (GPU pods) when true, and only
+	// sandboxes without GPUs when false; nil lists both.
+	GPU *bool
 }
 
 // SandboxPage is one page of a listing.
@@ -178,6 +181,9 @@ func (c *Client) List(ctx context.Context, opts ListOptions) (*SandboxPage, erro
 	}
 	for _, state := range opts.States {
 		query.Add("states", string(state))
+	}
+	if opts.GPU != nil {
+		query.Set("gpu", strconv.FormatBool(*opts.GPU))
 	}
 	var out struct {
 		Sandboxes     []sandboxWire `json:"sandboxes"`

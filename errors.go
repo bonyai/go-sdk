@@ -29,7 +29,8 @@ var (
 	ErrSandboxPaused = errors.New("sandbox paused")
 	// ErrSnapshotInUse: a sandbox created from the snapshot still exists.
 	ErrSnapshotInUse = errors.New("snapshot in use")
-	// ErrLimitReached: an organization limit (for example snapshot count) was reached.
+	// ErrLimitReached: an organization limit (for example snapshot count,
+	// GPUs in use or endpoint count) was reached. Code names the limit.
 	ErrLimitReached = errors.New("limit reached")
 	// ErrRateLimited: too many requests; retry after RetryAfter.
 	ErrRateLimited = errors.New("rate limited")
@@ -92,26 +93,48 @@ func (e *Error) Unwrap() error { return e.cause }
 // handles itself (capability_expired, unknown_identity) still map here so a
 // failed recovery surfaces sensibly.
 var codeKinds = map[string]error{
-	"malformed_request":      ErrInvalidRequest,
-	"validation_failed":      ErrInvalidRequest,
-	"invalid_credential":     ErrUnauthenticated,
-	"capability_expired":     ErrUnauthenticated,
-	"forbidden":              ErrPermissionDenied,
-	"unknown_identity":       ErrPermissionDenied,
-	"not_found":              ErrNotFound,
-	"lifecycle_conflict":     ErrConflict,
-	"final_owner":            ErrConflict,
-	"sandbox_paused":         ErrSandboxPaused,
-	"snapshot_in_use":        ErrSnapshotInUse,
-	"snapshot_limit_reached": ErrLimitReached,
-	"payload_too_large":      ErrTooLarge,
-	"exec_timeout":           ErrTimeout,
-	"rate_limited":           ErrRateLimited,
-	"capacity_unavailable":   ErrNoCapacity,
-	"no_capacity":            ErrNoCapacity,
-	"upstream_unavailable":   ErrUnavailable,
-	"internal":               ErrInternal,
+	"malformed_request":        ErrInvalidRequest,
+	"validation_failed":        ErrInvalidRequest,
+	"invalid_credential":       ErrUnauthenticated,
+	"capability_expired":       ErrUnauthenticated,
+	"forbidden":                ErrPermissionDenied,
+	"unknown_identity":         ErrPermissionDenied,
+	"not_found":                ErrNotFound,
+	"lifecycle_conflict":       ErrConflict,
+	"final_owner":              ErrConflict,
+	"sandbox_paused":           ErrSandboxPaused,
+	"snapshot_in_use":          ErrSnapshotInUse,
+	"snapshot_limit_reached":   ErrLimitReached,
+	"quota_exceeded":           ErrLimitReached,
+	"gpu_limit_exceeded":       ErrLimitReached,
+	"payload_too_large":        ErrTooLarge,
+	"exec_timeout":             ErrTimeout,
+	"rate_limited":             ErrRateLimited,
+	"capacity_unavailable":     ErrNoCapacity,
+	"no_capacity":              ErrNoCapacity,
+	"gpu_capacity_unavailable": ErrNoCapacity,
+	"upstream_unavailable":     ErrUnavailable,
+	"internal":                 ErrInternal,
 }
+
+// inferenceCodeKinds maps the codes an endpoint URL answers with itself
+// (Inference calls), in the OpenAI error shape. The ones in notForwarded are refused
+// before the request reaches a replica, so retrying them is safe.
+var (
+	inferenceCodeKinds = map[string]error{
+		"invalid_api_key":       ErrUnauthenticated,
+		"endpoint_not_found":    ErrNotFound,
+		"not_found":             ErrNotFound,
+		"endpoint_stopped":      ErrConflict,
+		"endpoint_not_ready":    ErrUnavailable,
+		"endpoint_unavailable":  ErrUnavailable,
+		"too_many_requests":     ErrRateLimited,
+		"request_too_large":     ErrTooLarge,
+		"upgrade_not_supported": ErrInvalidRequest,
+		"replica_failed":        ErrUnavailable,
+	}
+	notForwarded = map[string]bool{"endpoint_not_ready": true, "endpoint_unavailable": true, "too_many_requests": true}
+)
 
 // kindForStatus classifies a response whose code is unknown to this SDK
 // version (or that had no problem body, for example from a proxy), so a
