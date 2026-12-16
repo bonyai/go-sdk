@@ -117,6 +117,25 @@ var codeKinds = map[string]error{
 	"internal":                 ErrInternal,
 }
 
+// inferenceCodeKinds maps the codes an endpoint URL answers with itself
+// (Inference calls), in the OpenAI error shape. The ones in notForwarded are refused
+// before the request reaches a replica, so retrying them is safe.
+var (
+	inferenceCodeKinds = map[string]error{
+		"invalid_api_key":       ErrUnauthenticated,
+		"endpoint_not_found":    ErrNotFound,
+		"not_found":             ErrNotFound,
+		"endpoint_stopped":      ErrConflict,
+		"endpoint_not_ready":    ErrUnavailable,
+		"endpoint_unavailable":  ErrUnavailable,
+		"too_many_requests":     ErrRateLimited,
+		"request_too_large":     ErrTooLarge,
+		"upgrade_not_supported": ErrInvalidRequest,
+		"replica_failed":        ErrUnavailable,
+	}
+	notForwarded = map[string]bool{"endpoint_not_ready": true, "endpoint_unavailable": true, "too_many_requests": true}
+)
+
 // kindForStatus classifies a response whose code is unknown to this SDK
 // version (or that had no problem body, for example from a proxy), so a
 // newer service never surfaces as a raw status.

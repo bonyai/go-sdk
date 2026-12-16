@@ -299,7 +299,10 @@ func (c *Client) ListEndpoints(ctx context.Context) ([]Endpoint, error) {
 
 // CreateEndpoint creates an endpoint and starts its replicas; it returns
 // before they are ready (poll GetEndpoint until ReadyReplicas > 0). With key
-// access it also returns the first key, whose Secret is shown only here.
+// access it also returns a key whose Secret is shown only here. When the
+// service answers a repeat of the create (same IdempotencyKey, for example
+// after a dropped connection) it no longer has the first key's secret, so a
+// new key is created; revoke unused keys with RevokeEndpointKey.
 func (c *Client) CreateEndpoint(ctx context.Context, opts CreateEndpointOptions) (*Endpoint, *EndpointKey, error) {
 	if opts.Name == "" {
 		return nil, nil, invalidArgument("endpoint name is required")
@@ -335,6 +338,13 @@ func (c *Client) CreateEndpoint(ctx context.Context, opts CreateEndpointOptions)
 		method: http.MethodPost, path: endpointsPath, json: body, idempotencyKey: key,
 	}, &out); err != nil {
 		return nil, nil, err
+	}
+	if out.Access == EndpointAccessKey && out.Key == nil {
+		newKey, err := c.CreateEndpointKey(ctx, out.ID, "default")
+		if err != nil {
+			return &out.Endpoint, nil, err
+		}
+		out.Key = newKey
 	}
 	return &out.Endpoint, out.Key, nil
 }

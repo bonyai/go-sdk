@@ -390,3 +390,18 @@ func TestEndpointSecretsStayOutOfErrors(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestCreateEndpointRepeatIssuesNewKey(t *testing.T) {
+	// A repeated create (same Idempotency-Key) is answered without the first key.
+	f, c := newFake(t, map[string]fakeAnswer{
+		"POST /v1/endpoints":           {status: 201, body: endpointJSON},
+		"POST /v1/endpoints/ep-1/keys": {status: 201, body: `{"id":"key-9","name":"default","hint":"zz","created_at":"2026-12-01T10:00:00Z","secret":"bep_new"}`},
+	})
+	ep, key, err := c.CreateEndpoint(context.Background(), CreateEndpointOptions{Name: "chat", ModelID: "qwen", IdempotencyKey: "same"})
+	if err != nil || ep.ID != "ep-1" || key == nil || key.Secret != "bep_new" {
+		t.Fatalf("ep %+v key %+v err %v", ep, key, err)
+	}
+	if got := f.last(t); got.path != "/v1/endpoints/ep-1/keys" || got.body["name"] != "default" {
+		t.Fatalf("last request %+v", got)
+	}
+}

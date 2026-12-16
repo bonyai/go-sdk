@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"iter"
 	"maps"
@@ -112,7 +113,7 @@ func NewInference(endpointURL, key string, opts ...InferenceOption) (*Inference,
 		opt(i)
 	}
 	if i.http == nil {
-		if i.http, err = newHTTPClient(""); err != nil {
+		if i.http, err = newHTTPClient(os.Getenv("BONYA_CA_BUNDLE")); err != nil {
 			return nil, err
 		}
 	}
@@ -141,7 +142,12 @@ func (c *Client) FindEndpoint(ctx context.Context, idOrName string) (*Endpoint, 
 		return nil, err
 	}
 	for i := range list {
-		if list[i].ID == idOrName || list[i].Name == idOrName {
+		if list[i].ID == idOrName {
+			return &list[i], nil
+		}
+	}
+	for i := range list {
+		if list[i].Name == idOrName {
 			return &list[i], nil
 		}
 	}
@@ -152,9 +158,10 @@ func (c *Client) FindEndpoint(ctx context.Context, idOrName string) (*Endpoint, 
 // A failed lookup is tried again on the next call.
 func (i *Inference) Model(ctx context.Context) (string, error) {
 	i.mu.Lock()
-	defer i.mu.Unlock()
-	if i.model != "" {
-		return i.model, nil
+	model := i.model
+	i.mu.Unlock()
+	if model != "" {
+		return model, nil
 	}
 	resp, err := i.Do(ctx, http.MethodGet, "/models", nil)
 	if err != nil {
@@ -169,7 +176,11 @@ func (i *Inference) Model(ctx context.Context) (string, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil || len(out.Data) == 0 || out.Data[0].ID == "" {
 		return "", &Error{Kind: ErrInternal, Message: "the endpoint did not name its model"}
 	}
-	i.model = out.Data[0].ID
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.model == "" {
+		i.model = out.Data[0].ID
+	}
 	return i.model, nil
 }
 
@@ -215,11 +226,19 @@ func (i *Inference) Embed(ctx context.Context, texts ...string) ([][]float64, er
 	if err := i.doJSON(ctx, "/embeddings", map[string]any{"model": model, "input": texts}, &out); err != nil {
 		return nil, err
 	}
+	if len(out.Data) != len(texts) {
+		return nil, &Error{Kind: ErrInternal, Message: fmt.Sprintf("asked for %d embeddings, got %d", len(texts), len(out.Data))}
+	}
 	vectors := make([][]float64, len(texts))
 	for _, d := range out.Data {
-		if d.Index >= 0 && d.Index < len(vectors) {
-			vectors[d.Index] = d.Embedding
+		if d.Index < 0 || d.Index >= len(vectors) || vectors[d.Index] != nil {
+			// No usable indexes: the answer is in input order.
+			for n, d := range out.Data {
+				vectors[n] = d.Embedding
+			}
+			break
 		}
+		vectors[d.Index] = d.Embedding
 	}
 	return vectors, nil
 }
@@ -408,6 +427,7 @@ func (i *Inference) doJSON(ctx context.Context, path string, body, out any) erro
 // (for example "/completions"), and body, when not nil, is sent as JSON. It
 // returns a 2xx response whose body the caller must close; any other answer
 // is an *Error. A request is retried only when it never reached the model.
+// path may carry a query, like "/files?purpose=batch".
 func (i *Inference) Do(ctx context.Context, method, path string, body any) (*http.Response, error) {
 	var raw []byte
 	if body != nil {
@@ -416,8 +436,13 @@ func (i *Inference) Do(ctx context.Context, method, path string, body any) (*htt
 			return nil, invalidArgument("encode request: " + err.Error())
 		}
 	}
+	rel, err := url.Parse(strings.TrimLeft(path, "/"))
+	if err != nil || rel.IsAbs() || rel.Host != "" {
+		return nil, invalidArgument("path must be relative to the endpoint URL, like /chat/completions")
+	}
 	target := *i.baseURL
-	target.Path = target.Path + "/" + strings.TrimLeft(path, "/")
+	target.Path = target.Path + "/" + rel.Path
+	target.RawQuery = rel.RawQuery
 	for attempt := 0; ; attempt++ {
 		req, err := http.NewRequestWithContext(ctx, method, target.String(), bytes.NewReader(raw))
 		if err != nil {
@@ -460,24 +485,6 @@ type inferenceProblem struct {
 	Type    string          `json:"type"`
 	Code    json.RawMessage `json:"code"`
 }
-
-// Codes the endpoint answers itself. The ones in notForwarded are refused
-// before the request reaches a replica, so retrying them is safe.
-var (
-	inferenceCodeKinds = map[string]error{
-		"invalid_api_key":       ErrUnauthenticated,
-		"endpoint_not_found":    ErrNotFound,
-		"not_found":             ErrNotFound,
-		"endpoint_stopped":      ErrConflict,
-		"endpoint_not_ready":    ErrUnavailable,
-		"endpoint_unavailable":  ErrUnavailable,
-		"too_many_requests":     ErrRateLimited,
-		"request_too_large":     ErrTooLarge,
-		"upgrade_not_supported": ErrInvalidRequest,
-		"replica_failed":        ErrUnavailable,
-	}
-	notForwarded = map[string]bool{"endpoint_not_ready": true, "endpoint_unavailable": true, "too_many_requests": true}
-)
 
 func (p *inferenceProblem) toError(status int, retryAfter string) *Error {
 	e := &Error{Message: p.Message, RetryAfter: parseRetryAfter(retryAfter)}
@@ -547,13 +554,17 @@ func (c *Conversation) Ask(ctx context.Context, message string) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	answer := resp.Text()
-	c.messages = append(c.messages, ChatMessage{Role: "user", Content: message}, ChatMessage{Role: "assistant", Content: answer})
-	return answer, nil
+	reply := ChatMessage{Role: "assistant", Content: ""}
+	if len(resp.Choices) > 0 {
+		reply = resp.Choices[0].Message // keeps tool calls, if any
+	}
+	c.messages = append(c.messages, ChatMessage{Role: "user", Content: message}, reply)
+	return reply.Text(), nil
 }
 
 // AskStream is Ask with the answer's text yielded as it arrives. The turn
-// joins the conversation only when the answer is complete.
+// joins the conversation only when the answer is complete, as text: for tool
+// use, call Ask.
 func (c *Conversation) AskStream(ctx context.Context, message string) iter.Seq2[string, error] {
 	return func(yield func(string, error) bool) {
 		var answer strings.Builder

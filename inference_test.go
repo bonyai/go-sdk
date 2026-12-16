@@ -7,9 +7,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // modelServer is a fake endpoint URL: it records requests and answers from
@@ -395,5 +397,89 @@ func TestEndpointOpenAIConfig(t *testing.T) {
 	e := Endpoint{Name: "chat", URL: "https://chat-abc123.run.example/v1"}
 	if cfg := e.OpenAI(); cfg.BaseURL != e.URL || cfg.Model != "chat" {
 		t.Fatalf("%+v", cfg)
+	}
+}
+
+func TestFindEndpointPrefersID(t *testing.T) {
+	_, c := newFake(t, map[string]fakeAnswer{
+		"GET /v1/endpoints": {body: `{"endpoints":[{"id":"ep-new","name":"ep-old","url":"https://a.example/v1"},
+			{"id":"ep-old","name":"first","url":"https://b.example/v1"}]}`},
+	})
+	e, err := c.FindEndpoint(context.Background(), "ep-old")
+	if err != nil || e.Name != "first" {
+		t.Fatalf("found %+v %v", e, err)
+	}
+}
+
+func TestModelLookupDoesNotBlockOtherCalls(t *testing.T) {
+	release := make(chan struct{})
+	m := newModelServer(t, func(w http.ResponseWriter, r modelRequest, n int) {
+		if r.path == "/v1/models" && n == 1 {
+			<-release // the first lookup hangs
+		}
+		modelAndChat("ok")(w, r, n)
+	})
+	defer close(release)
+	ai, _ := NewInference(m.srv.URL+"/v1", "k")
+	hung, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() { _, _ = ai.Ask(hung, "first") }()
+	for len(m.requests()) == 0 {
+		runtime.Gosched()
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	if a, err := ai.Ask(ctx, "second"); err != nil || a != "ok" {
+		t.Fatalf("second caller %q %v", a, err)
+	}
+}
+
+func TestEmbedOrderFallbackAndCount(t *testing.T) {
+	answer := `{"data":[{"embedding":[1]},{"embedding":[2]}]}` // no indexes
+	m := newModelServer(t, func(w http.ResponseWriter, _ modelRequest, _ int) { writeJSON(w, 200, answer) })
+	ai, _ := NewInference(m.srv.URL+"/v1", "k", WithInferenceModel("emb"))
+	v, err := ai.Embed(context.Background(), "a", "b")
+	if err != nil || v[0][0] != 1 || v[1][0] != 2 {
+		t.Fatalf("fallback %v %v", v, err)
+	}
+	if _, err := ai.Embed(context.Background(), "a", "b", "c"); !errors.Is(err, ErrInternal) {
+		t.Fatalf("count mismatch: %v", err)
+	}
+}
+
+func TestDoKeepsQuery(t *testing.T) {
+	m := newModelServer(t, func(w http.ResponseWriter, _ modelRequest, _ int) { writeJSON(w, 200, `{}`) })
+	var gotQuery string
+	m.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.Path + "?" + r.URL.RawQuery
+		writeJSON(w, 200, `{}`)
+	})
+	ai, _ := NewInference(m.srv.URL+"/v1", "k", WithInferenceModel("m"))
+	resp, err := ai.Do(context.Background(), http.MethodGet, "/files?purpose=batch", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if gotQuery != "/v1/files?purpose=batch" {
+		t.Fatalf("sent %q", gotQuery)
+	}
+	if _, err := ai.Do(context.Background(), http.MethodGet, "https://evil.example/x", nil); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("absolute path: %v", err)
+	}
+}
+
+func TestConversationKeepsToolCalls(t *testing.T) {
+	m := newModelServer(t, func(w http.ResponseWriter, _ modelRequest, _ int) {
+		writeJSON(w, 200, `{"choices":[{"index":0,"message":{"role":"assistant","content":null,
+			"tool_calls":[{"id":"call_1","type":"function","function":{"name":"f","arguments":"{}"}}]},"finish_reason":"tool_calls"}]}`)
+	})
+	ai, _ := NewInference(m.srv.URL+"/v1", "k", WithInferenceModel("m"))
+	chat := ai.Conversation("")
+	if _, err := chat.Ask(context.Background(), "use the tool"); err != nil {
+		t.Fatal(err)
+	}
+	msgs := chat.Messages()
+	if len(msgs) != 2 || !strings.Contains(string(msgs[1].ToolCalls), "call_1") {
+		t.Fatalf("history %+v", msgs)
 	}
 }
