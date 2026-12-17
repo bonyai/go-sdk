@@ -362,6 +362,44 @@ func (c *Client) CreateEndpoint(ctx context.Context, opts CreateEndpointOptions)
 	return &out.Endpoint, out.Key, nil
 }
 
+// Wait settings for WaitForEndpoint. Loading a model takes minutes, so it
+// polls slowly. A variable so tests can shorten it.
+var (
+	endpointPollEvery   = 5 * time.Second
+	endpointWaitTimeout = 30 * time.Minute
+)
+
+// WaitForEndpoint polls until a replica of the endpoint is ready and returns
+// the endpoint as last seen. It fails with ErrConflict when the endpoint is
+// failing (the error carries LastError) or stopped, and with ErrUnavailable
+// when ctx ends or 30 minutes pass first.
+func (c *Client) WaitForEndpoint(ctx context.Context, id string) (*Endpoint, error) {
+	deadline := time.Now().Add(endpointWaitTimeout)
+	for {
+		e, err := c.GetEndpoint(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		switch {
+		case e.ReadyReplicas > 0:
+			return e, nil
+		case e.State == EndpointStateStopped:
+			return e, &Error{Kind: ErrConflict, Message: "the endpoint is stopped; StartEndpoint loads the model again"}
+		case e.Status == "failing":
+			msg := "the endpoint is failing"
+			if e.LastError != "" {
+				msg += ": " + e.LastError
+			}
+			return e, &Error{Kind: ErrConflict, Message: msg}
+		case time.Now().After(deadline):
+			return e, &Error{Kind: ErrUnavailable, Message: "the endpoint is not ready yet (" + e.Status + ")"}
+		}
+		if err := sleepCtx(ctx, endpointPollEvery); err != nil {
+			return e, &Error{Kind: ErrUnavailable, Message: "stopped waiting for the endpoint", cause: err}
+		}
+	}
+}
+
 // GetEndpoint fetches an endpoint by id.
 func (c *Client) GetEndpoint(ctx context.Context, id string) (*Endpoint, error) {
 	path, err := endpointPath(id)

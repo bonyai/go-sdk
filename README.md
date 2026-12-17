@@ -180,15 +180,11 @@ may deploy it. `CheckEndpointModel` reports it as `LicenseConfirmRequired`;
 set `AcceptLicense: true` to create it, otherwise `CreateEndpoint` fails with a
 validation error that names the license.
 
-Loading a model takes a few minutes. Poll until a replica is ready:
+Loading a model takes a few minutes. Wait until a replica is ready. It fails
+if the endpoint is failing or stopped, and gives up after 30 minutes:
 
 ```go
-for ep.ReadyReplicas == 0 {
-	time.Sleep(5 * time.Second)
-	if ep, err = client.GetEndpoint(ctx, ep.ID); err != nil {
-		log.Fatal(err)
-	}
-}
+ep, err = client.WaitForEndpoint(ctx, ep.ID)
 ```
 
 ### Ask it
