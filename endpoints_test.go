@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // recorded is one request the fake service received.
@@ -440,3 +441,63 @@ func TestCheckEndpointModelReportsLicenseConfirmation(t *testing.T) {
 }
 
 var endpointWithKey = strings.TrimSuffix(endpointJSON, "}") + `,"key":{"id":"key-1","name":"default","hint":"a1b2","created_at":"2026-12-01T10:00:00Z","secret":"bep_secret"}}`
+
+func TestWaitForEndpoint(t *testing.T) {
+	old := endpointPollEvery
+	endpointPollEvery = time.Millisecond
+	t.Cleanup(func() { endpointPollEvery = old })
+
+	starting := strings.Replace(endpointJSON, `"ready_replicas":1`, `"ready_replicas":0`, 1)
+	if starting == endpointJSON {
+		t.Fatal("fixture has no ready_replicas to change")
+	}
+	var calls int
+	mu := sync.Mutex{}
+	answer := func(body string, readyAfter int) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			calls++
+			n := calls
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			if n >= readyAfter {
+				_, _ = w.Write([]byte(endpointJSON))
+				return
+			}
+			_, _ = w.Write([]byte(body))
+		}
+	}
+	serve := func(h http.HandlerFunc) *Client {
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
+		c, err := NewClient(WithAPIKey("byk_test"), WithEndpoint(srv.URL), WithMaxRetries(0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+
+	e, err := serve(answer(starting, 3)).WaitForEndpoint(context.Background(), "ep-1")
+	if err != nil || e.ReadyReplicas == 0 || calls != 3 {
+		t.Fatalf("ready: %v %v calls=%d", e, err, calls)
+	}
+
+	failing := strings.NewReplacer(`"status":"ready"`, `"status":"failing"`, `"oom once"`, `"out of memory"`).Replace(starting)
+	_, err = serve(answer(failing, 1000)).WaitForEndpoint(context.Background(), "ep-1")
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "out of memory") {
+		t.Fatalf("failing: %v", err)
+	}
+
+	stopped := strings.Replace(starting, `"state":"active"`, `"state":"stopped"`, 1)
+	_, err = serve(answer(stopped, 1000)).WaitForEndpoint(context.Background(), "ep-1")
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "stopped") {
+		t.Fatalf("stopped: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	_, err = serve(answer(starting, 1000)).WaitForEndpoint(ctx, "ep-1")
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("cancelled: %v", err)
+	}
+}
