@@ -113,6 +113,44 @@ func (c *Client) ListOrganizations(ctx context.Context) ([]Organization, error) 
 	return out.Organizations, nil
 }
 
+// UseOrganization switches the organization that subsequent calls act on, by
+// its name (in any case) or id. It is optional: a new client starts in the
+// caller's personal organization, or the one given to WithOrganizationID. The
+// switch applies to every goroutine sharing the client; use one client per
+// organization to act on several at once.
+func (c *Client) UseOrganization(ctx context.Context, nameOrID string) (*Organization, error) {
+	ref := strings.TrimSpace(nameOrID)
+	if ref == "" {
+		return nil, invalidArgument("organization name or id is required")
+	}
+	list, err := c.ListOrganizations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var named []*Organization
+	var ids []string
+	for i := range list {
+		if list[i].ID == ref {
+			c.organizationID.Store(&ref)
+			return &list[i], nil
+		}
+		if strings.EqualFold(list[i].Name, ref) {
+			named = append(named, &list[i])
+			ids = append(ids, list[i].ID)
+		}
+	}
+	switch len(named) {
+	case 0:
+		return nil, &Error{Kind: ErrNotFound, Message: "you belong to no organization with the name or id " + ref}
+	case 1:
+		id := named[0].ID
+		c.organizationID.Store(&id)
+		return named[0], nil
+	default:
+		return nil, invalidArgument("more than one organization is named " + ref + "; use its id: " + strings.Join(ids, ", "))
+	}
+}
+
 // CreateOrganization creates an organization owned by the caller. It is not
 // retried after a lost connection (ErrOutcomeUnknown): list organizations
 // before trying again.

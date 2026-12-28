@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -31,7 +32,7 @@ type Client struct {
 	apiKey         string
 	apiURL         *url.URL
 	edgeURL        *url.URL
-	organizationID string
+	organizationID atomic.Pointer[string] // nil: the personal organization
 	timeout        time.Duration
 	maxRetries     int
 	http           *http.Client
@@ -144,20 +145,26 @@ func NewClient(opts ...Option) (*Client, error) {
 		}
 	}
 
-	return &Client{
-		apiKey:         apiKey,
-		apiURL:         apiURL,
-		edgeURL:        edgeURL,
-		organizationID: organizationID,
-		timeout:        timeout,
-		maxRetries:     maxRetries,
-		http:           hc,
-	}, nil
+	c := &Client{
+		apiKey:     apiKey,
+		apiURL:     apiURL,
+		edgeURL:    edgeURL,
+		timeout:    timeout,
+		maxRetries: maxRetries,
+		http:       hc,
+	}
+	c.organizationID.Store(&organizationID)
+	return c, nil
 }
 
 // OrganizationID returns the organization the client acts on, or "" for the
 // caller's personal organization.
-func (c *Client) OrganizationID() string { return c.organizationID }
+func (c *Client) OrganizationID() string {
+	if id := c.organizationID.Load(); id != nil {
+		return *id
+	}
+	return ""
+}
 
 func newHTTPClient(caBundle string) (*http.Client, error) {
 	transport := http.DefaultTransport.(*http.Transport).Clone()

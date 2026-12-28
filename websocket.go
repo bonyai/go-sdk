@@ -122,8 +122,8 @@ func (s *Sandbox) dialOnce(ctx context.Context, path, token string, isCapability
 	header.Set("User-Agent", userAgent)
 	// A capability is bound to its sandbox; the organization header is sent
 	// only with the client credential.
-	if !isCapability && s.client.organizationID != "" {
-		header.Set(organizationHeader, s.client.organizationID)
+	if org := s.client.OrganizationID(); !isCapability && org != "" {
+		header.Set(organizationHeader, org)
 	}
 	if idempotencyKey != "" {
 		header.Set(idempotencyHeader, idempotencyKey)
