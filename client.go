@@ -24,7 +24,7 @@ const DefaultEndpoint = "https://api.bonya.ai"
 const (
 	defaultTimeout    = 30 * time.Second
 	defaultMaxRetries = 2
-	userAgent         = "bonya-sdk-go/0.3.0"
+	userAgent         = "bonya-sdk-go/0.3.1"
 )
 
 // Client is safe for concurrent use. Create one with NewClient and reuse it.
@@ -71,7 +71,8 @@ func WithEdgeEndpoint(endpoint string) Option {
 func WithCABundle(path string) Option { return func(c *clientConfig) { c.caBundle = &path } }
 
 // WithOrganizationID selects the organization calls act on. Defaults to
-// BONYA_ORGANIZATION_ID, then the caller's personal organization.
+// BONYA_ORGANIZATION_ID, then the caller's personal organization. An empty
+// id, here or in the variable, makes NewClient return ErrInvalidRequest.
 func WithOrganizationID(id string) Option {
 	return func(c *clientConfig) { c.organizationID = &id }
 }
@@ -133,9 +134,17 @@ func NewClient(opts ...Option) (*Client, error) {
 		return nil, invalidArgument("max retries must not be negative")
 	}
 
-	organizationID := strings.TrimSpace(stringOrEnv(cfg.organizationID, "BONYA_ORGANIZATION_ID"))
-	if cfg.organizationID != nil && organizationID == "" {
-		return nil, invalidArgument("organization id must not be empty when set explicitly")
+	// Set but empty is an error, not the personal organization: an empty
+	// variable expansion in CI must not switch tenants silently.
+	var organizationID string
+	if cfg.organizationID != nil {
+		if organizationID = strings.TrimSpace(*cfg.organizationID); organizationID == "" {
+			return nil, invalidArgument("organization id must not be empty when set explicitly")
+		}
+	} else if env, ok := os.LookupEnv("BONYA_ORGANIZATION_ID"); ok {
+		if organizationID = strings.TrimSpace(env); organizationID == "" {
+			return nil, invalidArgument("BONYA_ORGANIZATION_ID is set but empty: give it an organization id, or unset it to use your personal organization")
+		}
 	}
 
 	hc := cfg.httpClient

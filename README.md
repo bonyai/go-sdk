@@ -73,6 +73,9 @@ client, err := bonya.NewClient(
 )
 ```
 
+An empty organization id, in the option or the variable, is an error rather than
+a silent fallback to your personal organization.
+
 To act on a team organization, switch by name or id:
 
 ```go
