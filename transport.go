@@ -201,8 +201,8 @@ func (c *Client) newHTTPRequest(ctx context.Context, req *request) (*http.Reques
 		httpReq.Header.Set("Authorization", "Bearer "+req.bearer)
 	} else if c.apiKey != "" {
 		httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
-		if c.organizationID != "" {
-			httpReq.Header.Set(organizationHeader, c.organizationID)
+		if org := c.OrganizationID(); org != "" {
+			httpReq.Header.Set(organizationHeader, org)
 		}
 	}
 	if req.idempotencyKey != "" {

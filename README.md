@@ -73,6 +73,12 @@ client, err := bonya.NewClient(
 )
 ```
 
+To act on a team organization, switch by name or id:
+
+```go
+_, err = client.UseOrganization(ctx, "Acme")
+```
+
 ## Sandboxes
 
 ```go
